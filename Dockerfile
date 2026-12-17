@@ -1,28 +1,42 @@
-FROM python:3.11
+# python:3.11 is the full Debian image: compilers, headers, and about 1 GB
+# before this app is installed. The runtime only needs the slim interpreter.
+# Native dependencies, including pymssql, install from wheels. The pymssql
+# wheel bundles FreeTDS, so freetds-dev is not required. uv stays in the
+# builder stage and is not copied into the image that gets published.
 
-# Install UV
-COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
+FROM python:3.11-slim-bookworm AS builder
 
-# needed for pymssql to install in 3.11
-RUN apt update && apt install -y freetds-dev && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /bin/uv
 
-WORKDIR /app/
+ENV UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app/.venv
 
-# Copy dependency files (uv.lock* in case it doesn't exist yet)
-COPY ./pyproject.toml ./uv.lock* /app/
+WORKDIR /app
 
-# Install dependencies without the project itself (layer caching)
-RUN uv sync --frozen --no-dev --no-install-project
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --python-preference only-system
 
 # Keep the src layout. Copying src/ onto /app makes uv look for
 # /app/src/pingslurp, so the pingslurper script is installed but
 # `import pingslurp` fails. README.md is required to build the wheel.
-# --no-editable installs the package into site-packages.
-COPY ./README.md ./LICENSE /app/
-COPY ./src /app/src
+# --no-editable installs the package into site-packages, so the runtime
+# stage only needs the virtualenv.
+COPY README.md LICENSE ./
+COPY src ./src
+RUN uv sync --frozen --no-dev --no-editable --python-preference only-system \
+    && find /app/.venv -depth -type d -name __pycache__ -exec rm -rf {} +
 
-RUN uv sync --frozen --no-dev --no-editable
+FROM python:3.11-slim-bookworm
 
-ENV PATH="/app/.venv/bin:${PATH}"
+COPY --from=builder /app/.venv /app/.venv
 
-RUN pingslurper --help
+ENV PATH="/app/.venv/bin:${PATH}" \
+    VIRTUAL_ENV=/app/.venv \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN pingslurper --help && python -c "import pymssql, nectar, pymongo"

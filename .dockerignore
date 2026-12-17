@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+.mypy_cache
+.pytest_cache
+.vscode
+**/__pycache__
+**/*.py[cod]
+tests
+poetry.lock
+.env
+.sample.env
+docker-compose.yaml
+known_hosts.json
